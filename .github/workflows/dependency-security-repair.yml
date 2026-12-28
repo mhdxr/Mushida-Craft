@@ -24,8 +24,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Apply compatible security updates to lockfile
-        run: npm audit fix
+      # npm audit fix currently crashes while building the dependency graph
+      # (Cannot read properties of null (reading 'edgesOut')).
+      # npm update refreshes locked versions only within declared semver ranges.
+      - name: Refresh compatible dependency versions
+        run: npm update --package-lock-only --ignore-scripts --no-audit --prefer-online
 
       - name: Clean install from updated lockfile
         run: npm ci
