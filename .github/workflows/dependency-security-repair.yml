@@ -25,7 +25,7 @@ jobs:
           cache: npm
 
       - name: Apply compatible security updates to lockfile
-        run: npm audit fix --package-lock-only
+        run: npm audit fix
 
       - name: Clean install from updated lockfile
         run: npm ci
