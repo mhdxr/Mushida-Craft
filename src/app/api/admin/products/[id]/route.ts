@@ -7,10 +7,17 @@ import {
 } from "@/lib/product-api";
 import { revalidateStorefront } from "@/lib/revalidate-storefront";
 import { productSchema } from "@/lib/validations";
+import { consumeAdminWrite } from "@/lib/rate-limit";
+import { logAdminAction } from "@/lib/audit-log";
+import { getAdminSessionFromCookie } from "@/lib/auth";
 
 const productPatchSchema = productSchema
   .partial()
   .refine((input) => Object.keys(input).length > 0);
+
+function getClientIp(req: Request): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
 
 /**
  * PATCH /api/admin/products/[id] — update produk (admin only).
@@ -22,6 +29,15 @@ export async function PATCH(
   try {
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
+
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
 
     const { id } = await params;
     let body: unknown;
@@ -60,6 +76,22 @@ export async function PATCH(
       revalidateStorefront(before.slug);
     }
 
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "product.update",
+        resource: "product",
+        targetId: id,
+        ip,
+        metadata: {
+          changes: Object.keys(result.data),
+          ...(before?.slug !== product.slug ? { slugFrom: before?.slug, slugTo: product.slug } : {}),
+        },
+      });
+    }
+
     return NextResponse.json({ ok: true, product });
   } catch (err) {
     console.error("Gagal memperbarui produk:", err);
@@ -92,6 +124,15 @@ export async function DELETE(
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
 
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
+
     const { id } = await params;
     const before = await fetchProductById(id);
     const deleted = await deleteProduct(id);
@@ -102,6 +143,20 @@ export async function DELETE(
       );
     }
     revalidateStorefront(before?.slug);
+
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "product.delete",
+        resource: "product",
+        targetId: id,
+        ip,
+        metadata: { slug: before?.slug, name: before?.name },
+      });
+    }
+
     return NextResponse.json({ ok: true, message: "Produk dihapus." });
   } catch (err) {
     console.error("Gagal menghapus produk:", err);

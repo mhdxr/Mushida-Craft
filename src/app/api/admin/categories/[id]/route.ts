@@ -3,6 +3,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { guardAdminRequest } from "@/lib/admin-guard";
 import { updateCategory } from "@/lib/category-api";
+import { consumeAdminWrite } from "@/lib/rate-limit";
+import { logAdminAction } from "@/lib/audit-log";
+import { getAdminSessionFromCookie } from "@/lib/auth";
 import type { ProductCategory } from "@/types";
 
 const bodySchema = z.object({
@@ -21,6 +24,10 @@ const ALLOWED = new Set([
   "satin-flower",
 ]);
 
+function getClientIp(req: Request): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
 /**
  * PATCH /api/admin/categories/[id] — update metadata kategori (admin only).
  * ID slug fixed; tidak bisa rename id / tambah kategori baru lewat API ini.
@@ -32,6 +39,15 @@ export async function PATCH(
   try {
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
+
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
 
     const { id } = await params;
     if (!id || !ALLOWED.has(id)) {
@@ -87,6 +103,19 @@ export async function PATCH(
       revalidatePath("/admin/kategori");
     } catch {
       // ignore
+    }
+
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "category.update",
+        resource: "category",
+        targetId: id,
+        ip,
+        metadata: { fields: Object.keys(parsed.data) },
+      });
     }
 
     return NextResponse.json({ ok: true, category });

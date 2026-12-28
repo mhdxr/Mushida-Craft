@@ -11,6 +11,9 @@ import {
   type ProductImageMimeType,
 } from "@/lib/product-images";
 import { getServerSupabaseClient } from "@/lib/supabase";
+import { consumeAdminWrite } from "@/lib/rate-limit";
+import { logAdminAction } from "@/lib/audit-log";
+import { getAdminSessionFromCookie } from "@/lib/auth";
 
 export const runtime = "nodejs";
 const MAX_UPLOAD_REQUEST_SIZE =
@@ -20,11 +23,24 @@ function invalidUpload(message: string) {
   return NextResponse.json({ ok: false, message }, { status: 400 });
 }
 
+function getClientIp(req: Request): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
 /** POST /api/admin/upload - upload banyak gambar produk ke Supabase Storage. */
 export async function POST(req: Request) {
   try {
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
+
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
 
     const contentLength = Number(req.headers.get("content-length"));
     if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_REQUEST_SIZE) {
@@ -109,6 +125,19 @@ export async function POST(req: Request) {
     const urls = results.flatMap((result) =>
       result.status === "fulfilled" ? [result.value.url] : [],
     );
+
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "upload.product_images",
+        resource: "upload",
+        ip,
+        metadata: { count: urls.length },
+      });
+    }
+
     return NextResponse.json({ ok: true, urls });
   } catch (err) {
     console.error("Gagal mengunggah gambar produk:", err);

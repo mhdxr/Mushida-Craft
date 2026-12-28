@@ -5,6 +5,9 @@ import {
   approveTestimonial,
   deleteTestimonial,
 } from "@/lib/testimonial-api";
+import { consumeAdminWrite } from "@/lib/rate-limit";
+import { logAdminAction } from "@/lib/audit-log";
+import { getAdminSessionFromCookie } from "@/lib/auth";
 
 function revalidatePublicTestimonials() {
   try {
@@ -14,6 +17,10 @@ function revalidatePublicTestimonials() {
   } catch {
     // ignore
   }
+}
+
+function getClientIp(req: Request): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
 }
 
 /**
@@ -27,6 +34,15 @@ export async function PATCH(
   try {
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
+
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
 
     const { id } = await params;
     let action = "approve";
@@ -54,6 +70,19 @@ export async function PATCH(
 
     revalidatePublicTestimonials();
 
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "testimonial.approve",
+        resource: "testimonial",
+        targetId: id,
+        ip,
+        metadata: { name: testimonial.name, rating: testimonial.rating },
+      });
+    }
+
     return NextResponse.json({ ok: true, testimonial });
   } catch (err) {
     console.error("Gagal menyetujui testimoni:", err);
@@ -75,9 +104,31 @@ export async function DELETE(
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
 
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
+
     const { id } = await params;
     await deleteTestimonial(id);
     revalidatePublicTestimonials();
+
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "testimonial.delete",
+        resource: "testimonial",
+        targetId: id,
+        ip,
+      });
+    }
+
     return NextResponse.json({ ok: true, message: "Testimoni dihapus." });
   } catch (err) {
     console.error("Gagal menghapus testimoni:", err);

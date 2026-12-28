@@ -4,11 +4,18 @@ import {
   updateInquiryStatus,
   type InquiryStatus,
 } from "@/lib/inquiry-api";
+import { consumeAdminWrite } from "@/lib/rate-limit";
+import { logAdminAction } from "@/lib/audit-log";
+import { getAdminSessionFromCookie } from "@/lib/auth";
 import { z } from "zod";
 
 const bodySchema = z.object({
   status: z.enum(["new", "contacted", "archived"]),
 });
+
+function getClientIp(req: Request): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
 
 /**
  * PATCH /api/admin/inquiries/[id] — update status lead (admin only).
@@ -21,6 +28,15 @@ export async function PATCH(
   try {
     const denied = await guardAdminRequest(req);
     if (denied) return denied;
+
+    const ip = getClientIp(req);
+    const { allowed } = await consumeAdminWrite(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, message: "Terlalu banyak operasi. Coba lagi nanti." },
+        { status: 429 },
+      );
+    }
 
     const { id } = await params;
     if (!id?.trim()) {
@@ -62,6 +78,19 @@ export async function PATCH(
         { ok: false, message: "Inquiry tidak ditemukan." },
         { status: 404 },
       );
+    }
+
+    // Audit log (fire-and-forget).
+    const session = await getAdminSessionFromCookie();
+    if (session) {
+      void logAdminAction({
+        email: session.email,
+        action: "inquiry.status_update",
+        resource: "inquiry",
+        targetId: id,
+        ip,
+        metadata: { status: parsed.data.status },
+      });
     }
 
     return NextResponse.json({ ok: true, inquiry });

@@ -5,20 +5,22 @@ import { isAdminAuthenticated } from "@/lib/auth";
  * Guard untuk mutasi admin (POST/PATCH/DELETE).
  *
  * Dua lapis:
- * 1. Origin/Referer harus cocok host situs — mitigasi CSRF (lengkapi SameSite=Lax).
+ * 1. Origin/Referer harus cocok host situs — mitigasi CSRF (lengkapi SameSite=Strict).
  * 2. Sesi admin valid (cookie HMAC).
  *
- * Klien non-browser sering tidak mengirim Origin/Referer; dalam hal itu kita
- * andalkan cookie SameSite + auth. Jika header ADA tapi host beda → tolak 403.
+ * Header Origin/Referer WAJIB pada mutasi dari browser. Bila tidak ada sama sekali
+ * (klien non-browser, atau header stripping), tolak 403 — jangan andalkan hanya cookie.
+ * Jika header ADA tapi host beda → tolak 403.
  */
 export function isTrustedOrigin(req: Request): boolean {
   const source = req.headers.get("origin") ?? req.headers.get("referer");
-  if (!source) return true;
+  if (!source) return false;
 
   try {
     const url = new URL(source);
-    const host =
-      req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+    // Hanya gunakan x-forwarded-host bila di balik proxy tepercaya (Vercel).
+    // Di lingkungan non-proxy, pakai host langsung dari request.
+    const host = req.headers.get("host") || "";
     return url.host === host;
   } catch {
     return false;

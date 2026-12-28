@@ -222,6 +222,90 @@ export async function consumeTestimonialSubmit(
 }
 
 // ---------------------------------------------------------------------------
+// Admin write rate limit — 30 / menit / IP (create/update/delete produk,
+// kategori, testimoni, inquiry, upload). Mencegah mass-CRUD dan upload berulang.
+// ---------------------------------------------------------------------------
+
+export const ADMIN_WRITE_MAX_PER_MINUTE = 30;
+export const ADMIN_WRITE_WINDOW_MS = 60 * 1000;
+
+interface AdminWriteAttempts {
+  count: number;
+  expiresAt: number;
+}
+
+const adminWriteAttempts = new Map<string, AdminWriteAttempts>();
+let adminWriteRedisRatelimit: Ratelimit | null = null;
+let warnedAboutAdminWriteFallback = false;
+
+function getAdminWriteRedisRatelimit(): Ratelimit | null {
+  if (!hasUpstashEnv()) return null;
+  if (adminWriteRedisRatelimit) return adminWriteRedisRatelimit;
+
+  const redis = new Redis({
+    url: process.env.UPSTASH_REDIS_REST_URL!,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+  });
+
+  adminWriteRedisRatelimit = new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(ADMIN_WRITE_MAX_PER_MINUTE, "1 m"),
+    prefix: "admin:write",
+    analytics: false,
+  });
+  return adminWriteRedisRatelimit;
+}
+
+function warnAdminWriteFallbackOnce() {
+  warnProductionMissingUpstashOnce();
+  if (warnedAboutAdminWriteFallback) return;
+  warnedAboutAdminWriteFallback = true;
+  if (isProductionRuntime()) return;
+  console.warn(
+    "[rate-limit] Upstash belum diset — rate limit tulis admin memakai Map in-memory.",
+  );
+}
+
+/**
+ * Catat satu operasi tulis admin. Mengembalikan true jika masih diizinkan,
+ * false jika IP sudah melebihi ambang (30 / menit).
+ */
+export async function consumeAdminWrite(
+  ip: string,
+): Promise<{ allowed: boolean }> {
+  // Fail-closed di production tanpa Upstash: jangan biarkan mutasi admin
+  // tanpa rate limit yang konsisten lintas instance.
+  if (isRateLimitDegraded()) {
+    console.error(
+      "[rate-limit] PRODUCTION tanpa Upstash — mutasi admin ditolak (fail-closed).",
+    );
+    return { allowed: false };
+  }
+
+  const limiter = getAdminWriteRedisRatelimit();
+  if (limiter) {
+    const result = await limiter.limit(ip);
+    return { allowed: result.success };
+  }
+
+  warnAdminWriteFallbackOnce();
+  const now = Date.now();
+  const attempts = adminWriteAttempts.get(ip);
+  if (!attempts || attempts.expiresAt <= now) {
+    adminWriteAttempts.set(ip, {
+      count: 1,
+      expiresAt: now + ADMIN_WRITE_WINDOW_MS,
+    });
+    return { allowed: true };
+  }
+  if (attempts.count >= ADMIN_WRITE_MAX_PER_MINUTE) {
+    return { allowed: false };
+  }
+  attempts.count += 1;
+  return { allowed: true };
+}
+
+// ---------------------------------------------------------------------------
 // Inquiry log rate limit — 30 / jam / IP (klik WA sering, tapi cegah spam)
 // ---------------------------------------------------------------------------
 

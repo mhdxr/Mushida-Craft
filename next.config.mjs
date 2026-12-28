@@ -46,7 +46,7 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "script-src 'self' 'unsafe-inline'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://images.unsplash.com https://plus.unsplash.com https://*.supabase.co",
       "font-src 'self' data:",
@@ -57,6 +57,7 @@ const securityHeaders = [
       "form-action 'self'",
       "object-src 'none'",
       "upgrade-insecure-requests",
+       "report-uri /api/csp-report",
     ].join("; "),
   },
 ];

@@ -50,9 +50,9 @@ export function assertProductionAdminCredentials(): void {
       "SESSION_SECRET wajib diisi di production. Gunakan nilai acak yang kuat.",
     );
   }
-  if (sessionSecret.length < 32) {
+  if (sessionSecret.length < 64) {
     throw new Error(
-      "SESSION_SECRET terlalu pendek (<32 karakter). Gunakan minimal 32 karakter acak (mis. `openssl rand -base64 32`).",
+      "SESSION_SECRET terlalu pendek (<64 karakter). Gunakan minimal 64 karakter acak (mis. `openssl rand -base64 48`).",
     );
   }
 }
