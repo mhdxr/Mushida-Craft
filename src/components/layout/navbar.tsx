@@ -200,20 +200,20 @@ export function Navbar() {
         <nav className="border-t border-border/60 bg-white md:hidden">
           <div className="container flex flex-col gap-1 py-3">
             {navLinks.map((link) => (
-              <a
+              <Link
                 key={link.href}
                 href={link.href}
                 className="rounded-lg px-3 py-2 text-sm font-medium text-foreground"
               >
                 {link.label}
-              </a>
+              </Link>
             ))}
-            <a
+            <Link
               href="/katalog"
               className="mt-1 rounded-full bg-primary px-4 py-2 text-center text-sm font-medium text-primary-foreground"
             >
               Lihat Katalog
-            </a>
+            </Link>
           </div>
         </nav>
       </noscript>
