@@ -6,12 +6,13 @@ import {
 } from "@/lib/session-token";
 
 /**
- * Proxy proteksi rute /admin/* untuk Next.js 16.
+ * Proxy proteksi rute /admin/* (Next.js 16).
  *
- * - /admin/login: publik; jika sudah login, redirect ke dashboard
- * - rute admin lain: wajib cookie sesi HMAC valid
+ * - /admin/login: publik; jika sudah login, redirect ke dashboard.
+ * - Rute admin lain: wajib memiliki cookie sesi HMAC yang valid.
  *
- * Operasi tulis tetap dilindungi lagi di API routes.
+ * Operasi tulis tetap dilindungi kembali di API routes melalui
+ * isAdminAuthenticated() sebagai defense in depth.
  */
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -36,15 +37,18 @@ export async function proxy(req: NextRequest) {
   }
 
   if (!session) {
-    const loginUrl = req.nextUrl.clone();
-    loginUrl.pathname = "/admin/login";
-    loginUrl.search = "";
-    return NextResponse.redirect(loginUrl);
+    return redirectToLogin(req);
   }
 
   return NextResponse.next();
 }
 
+function redirectToLogin(req: NextRequest) {
+  const loginUrl = req.nextUrl.clone();
+  loginUrl.pathname = "/admin/login";
+  loginUrl.search = "";
+  return NextResponse.redirect(loginUrl);
+}
 export const config = {
   matcher: ["/admin", "/admin/:path*"],
 };

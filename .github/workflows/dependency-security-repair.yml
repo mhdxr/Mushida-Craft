@@ -1,0 +1,60 @@
+name: Dependency Security Repair
+
+on:
+  push:
+    branches:
+      - fix/next16-proxy-build
+
+permissions:
+  contents: write
+
+jobs:
+  repair-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repair branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # npm audit fix currently crashes while building the dependency graph
+      # (Cannot read properties of null (reading 'edgesOut')).
+      # npm update refreshes locked versions only within declared semver ranges.
+      - name: Refresh compatible dependency versions
+        run: npm update --package-lock-only --ignore-scripts --no-audit --prefer-online
+
+      - name: Clean install from updated lockfile
+        run: npm ci
+
+      - name: Verify dependency audit
+        run: npm audit --audit-level=moderate
+
+      - name: Type-check and lint
+        run: npm run verify
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Commit verified lockfile
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "No lockfile changes were needed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "fix(deps): apply compatible security updates"
+          git push origin HEAD:${{ github.ref_name }}
