@@ -48,7 +48,7 @@ Ditetapkan di `vercel.json` (production Vercel) dan di-mirror di `next.config.mj
 - `Referrer-Policy: strict-origin-when-cross-origin`
 - `Permissions-Policy` (camera/mic/geo off)
 - `Strict-Transport-Security` (HSTS)
-- `Content-Security-Policy` — `script-src 'self'` (+ inline/eval untuk Next); gambar Unsplash + Supabase; connect Supabase + Sentry; PostHog lewat proxy `/ingest` (same-origin)
+- `Content-Security-Policy` — `script-src 'self' 'unsafe-inline'` untuk kebutuhan Next.js; tanpa `unsafe-eval`; gambar Unsplash + Supabase; connect Supabase + Sentry; PostHog lewat proxy `/ingest` (same-origin)
 
 ## 🛠️ Tech Stack
 
@@ -56,7 +56,7 @@ Ditetapkan di `vercel.json` (production Vercel) dan di-mirror di `next.config.mj
 |------|----------|
 | Framework | Next.js 16 (App Router) + React 19 |
 | Bahasa | TypeScript 5.9 |
-| Runtime | Node.js ≥ 20.9 (lihat `engines` + `.nvmrc`) |
+| Runtime | Node.js ≥ 22 (lihat `engines` + `.nvmrc`) |
 | Styling | Tailwind CSS 4 + CSS variables |
 | UI | shadcn/ui, Radix UI, lucide-react |
 | Form | react-hook-form + Zod |
@@ -88,14 +88,14 @@ src/
 ├── data/                           # seed products, categories, testimonials, faq
 ├── lib/                            # supabase, product/testimonial api, auth, whatsapp, delivery, analytics
 └── hooks/                          # use-products, use-testimonials, use-toast
-supabase/migrations/                # 0001 products … 0004 testimonial avatars
+supabase/migrations/                # 0001 products … 0010 admin audit log
 ```
 
 ## 🚀 Quick Start
 
 ### Prasyarat
 
-- Node.js 20.9+ (disarankan Node.js 24 LTS)
+- Node.js 22+ (lihat `.nvmrc` dan `engines` di `package.json`)
 - npm
 
 ### Instalasi
@@ -122,7 +122,7 @@ NEXT_PUBLIC_WHATSAPP_NUMBER=6285713254800
 
 # Kredensial admin dashboard
 ADMIN_EMAIL=mushidacraft@gmail.com
-ADMIN_PASSWORD=changeme123
+ADMIN_PASSWORD=ganti-dengan-password-kuat-minimal-12-karakter
 SESSION_SECRET=ganti-dengan-secret-acak-yang-kuat
 
 # URL produksi situs (untuk SEO & metadata)
@@ -139,9 +139,11 @@ SENTRY_AUTH_TOKEN=
 SENTRY_ORG=
 SENTRY_PROJECT=
 
-# ── PostHog (analytics — opsional, kosongkan untuk menonaktifkan) ──
+# ── PostHog (analytics — opsional, kosongkan key untuk menonaktifkan) ──
 NEXT_PUBLIC_POSTHOG_KEY=
-NEXT_PUBLIC_POSTHOG_HOST=https://us.i.posthog.com
+NEXT_PUBLIC_POSTHOG_UI_HOST=https://us.posthog.com
+NEXT_PUBLIC_POSTHOG_INGEST_HOST=https://us.i.posthog.com
+NEXT_PUBLIC_POSTHOG_ASSETS_HOST=https://us-assets.i.posthog.com
 ```
 
 ### Menjalankan
@@ -154,13 +156,17 @@ npm run dev          # http://localhost:3000
 npm run build
 npm run start
 
-# Verifikasi fondasi (wajib sebelum commit berarti)
+# Verifikasi fondasi (wajib sebelum commit)
 npm run type-check   # tsc --noEmit
 npm run lint
 npm run verify       # type-check + lint
+npm test              # unit test
+npm run build         # production build
 ```
 
-CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan `npm run verify` di setiap push/PR ke `master`.
+CI GitHub Actions (`.github/workflows/ci.yml`) berjalan pada push/PR ke `master` atau `main`, lalu menjalankan type-check/lint, unit test, production build, dan security audit seluruh dependency.
+
+> **Catatan audit:** job CI memakai `npm audit --audit-level=moderate` tanpa `--omit=dev`. Script `npm run audit:ci` adalah pemeriksaan tambahan untuk dependency production dengan threshold `high`, bukan gate utama CI.
 
 ## 🗄️ Supabase Setup (Backend Database)
 
@@ -195,6 +201,14 @@ Script ini membaca seluruh file `.sql` di `supabase/migrations/` sesuai urutan n
 | `0002_prune_unused_categories.sql` | Prune kategori lama |
 | `0003_testimonials.sql` | Tabel testimoni + RLS |
 | `0004_testimonial_avatars.sql` | Kolom `avatar` |
+| `0005_inquiries.sql` | Tabel inquiry / lead dari klik WhatsApp |
+| `0006_products_updated_at.sql` | Kolom `products.updated_at` |
+| `0007_inquiry_status.sql` | Status pipeline inquiry |
+| `0008_categories.sql` | Tabel kategori + seed kategori |
+| `0009_categories_rls_active.sql` | Public SELECT hanya untuk kategori aktif |
+| `0010_admin_audit_log.sql` | Audit log aksi admin |
+
+> Ada dua migration dengan prefix `0002`. Script setup mengurutkan nama file lengkap, sehingga `0002_product_images_storage.sql` dijalankan sebelum `0002_prune_unused_categories.sql`.
 
 <details>
 <summary>Alternatif: jalankan SQL manual</summary>
@@ -315,14 +329,16 @@ Integrasi PostHog aktif bila `NEXT_PUBLIC_POSTHOG_KEY` terisi. Jika kosong, SDK 
 
 **File konfigurasi:**
 - `src/components/analytics/posthog-provider.tsx` — init SDK + pageview tracking
-- `src/app/api/posthog/ingest/route.ts` — proxy route (mengatasi ad-blocker)
+- `next.config.mjs` — rewrite `/ingest/*` dan `/ingest/static/*` ke host PostHog (same-origin, tanpa API route terpisah)
 
 **Mengaktifkan:**
 1. Buat project di [posthog.com](https://posthog.com)
 2. Isi `.env.local`:
    ```env
    NEXT_PUBLIC_POSTHOG_KEY=phc_xxxxxxxxxxxxx
-   NEXT_PUBLIC_POSTHOG_HOST=https://us.i.posthog.com   # atau https://eu.i.posthog.com
+   NEXT_PUBLIC_POSTHOG_UI_HOST=https://us.posthog.com
+   NEXT_PUBLIC_POSTHOG_INGEST_HOST=https://us.i.posthog.com
+   NEXT_PUBLIC_POSTHOG_ASSETS_HOST=https://us-assets.i.posthog.com
    ```
 3. Deploy — analytics mulai ter-track otomatis.
 
@@ -335,6 +351,10 @@ Integrasi PostHog aktif bila `NEXT_PUBLIC_POSTHOG_KEY` terisi. Jika kosong, SDK 
 | `npm run start` | Jalankan production server |
 | `npm run lint` | Jalankan ESLint |
 | `npm run type-check` | Cek tipe TypeScript (`tsc --noEmit`) |
+| `npm run verify` | Jalankan type-check + lint |
+| `npm test` | Jalankan unit test Vitest |
+| `npm run test:e2e` | Jalankan end-to-end test Playwright |
+| `npm run audit:ci` | Audit dependency production dengan threshold high |
 | `npm run db:setup` | Jalankan SQL migration ke Supabase (butuh `SUPABASE_DB_URL`) |
 
 ## 🚀 Deployment ke Vercel
@@ -370,9 +390,9 @@ Project ini siap deploy ke Vercel. Vercel auto-detect Next.js, jadi tidak perlu 
    | Variable | Scope | Wajib? |
    |----------|-------|--------|
    | `NEXT_PUBLIC_WHATSAPP_NUMBER` | All | ✅ |
-    | `ADMIN_EMAIL` | All | ✅ |
-    | `ADMIN_PASSWORD` | All | ✅ |
-    | `SESSION_SECRET` | All | ✅ (sensitive — server only) |
+   | `ADMIN_EMAIL` | All | ✅ |
+   | `ADMIN_PASSWORD` | All | ✅ |
+   | `SESSION_SECRET` | All | ✅ (sensitive — server only) |
    | `NEXT_PUBLIC_SITE_URL` | Production | ✅ (set ke URL Vercel Anda) |
    | `NEXT_PUBLIC_SUPABASE_URL` | All | ✅ |
    | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | All | ✅ |
@@ -381,8 +401,15 @@ Project ini siap deploy ke Vercel. Vercel auto-detect Next.js, jadi tidak perlu 
    | `SENTRY_AUTH_TOKEN` | All | Opsional (untuk source maps) |
    | `SENTRY_ORG` | All | Opsional |
    | `SENTRY_PROJECT` | All | Opsional |
+   | `UPSTASH_REDIS_REST_URL` | Production | ✅ (rate limit terdistribusi) |
+   | `UPSTASH_REDIS_REST_TOKEN` | Production | ✅ (sensitive) |
    | `NEXT_PUBLIC_POSTHOG_KEY` | All | Opsional |
-   | `NEXT_PUBLIC_POSTHOG_HOST` | All | Opsional (default: `https://us.i.posthog.com`) |
+   | `NEXT_PUBLIC_POSTHOG_UI_HOST` | All | Opsional (default: `https://us.posthog.com`) |
+   | `NEXT_PUBLIC_POSTHOG_INGEST_HOST` | All | Opsional (default: `https://us.i.posthog.com`) |
+   | `NEXT_PUBLIC_POSTHOG_ASSETS_HOST` | All | Opsional (default: `https://us-assets.i.posthog.com`) |
+   | `RESEND_API_KEY` | All | Opsional |
+   | `RESEND_FROM` | All | Opsional |
+   | `ADMIN_NOTIFY_EMAIL` | All | Opsional |
 
    > **Catatan:** `SUPABASE_DB_URL` tidak perlu di-set di Vercel — hanya dipakai lokal oleh `npm run db:setup`.
 
